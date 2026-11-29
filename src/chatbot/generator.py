@@ -10,6 +10,8 @@ from chatbot.schemas import CitedAnswerOutput
 
 logger = get_logger(__name__)
 
+# 시스템 프롬프트: 문맥 밖 내용으로 답하지 않도록(환각 방지) 근거 기반 답변 + 인용 규칙을 강제
+# {context} 자리에 _format_numbered_context()로 만든 번호 붙은 문맥이 들어감
 SYSTEM_PROMPT = """당신은 사내 규정을 안내하는 AI 어시스턴트입니다.
 반드시 아래 제공된 [참고 규정 문맥]에 포함된 사실만을 근거로 답변하세요.
 
@@ -25,11 +27,12 @@ SYSTEM_PROMPT = """당신은 사내 규정을 안내하는 AI 어시스턴트입
 def _format_numbered_context(docs: list[Document]) -> str:
     """검색된 청크에 [1], [2] ... 번호를 붙여 하나의 문맥 문자열로 합침"""
     blocks = []
-    for i, doc in enumerate(docs, start=1):
+    for i, doc in enumerate(docs, start=1):  # 사람이 읽는 번호이므로 1부터 시작
         meta = doc.metadata
+        # 번호와 함께 출처 정보를 헤더로 붙여, LLM이 어떤 문서의 내용인지 알 수 있게 함
         header = f"[{i}] (문서: {meta.get('doc_id')}, 부서: {meta.get('department')}, 페이지: {meta.get('page')})"
         blocks.append(f"{header}\n{doc.page_content}")
-    return "\n\n".join(blocks)
+    return "\n\n".join(blocks)  # 청크 사이를 빈 줄로 구분
 
 def ask_policy_chatbot(
     question: str,
@@ -38,7 +41,9 @@ def ask_policy_chatbot(
     score_threshold: float = 0.35,
 ) -> dict:
     """검색 -> 문맥 주입 -> LLM 모델 구조화 생성 -> 출처 후처리를 수행"""
+    # 1) 검색: 부서 필터 + 유사도 임계치를 통과한 청크만 가져옴
     docs = retrieve_policy_chunks(question, department, top_k, score_threshold)
+    # 검색 결과가 없으면 LLM을 호출하지 않고 바로 반환 (불필요한 비용·환각 방지)
     if not docs:
         return {
             "question": question,
@@ -47,23 +52,27 @@ def ask_policy_chatbot(
             "retrieved_count": 0,
         }
 
+    # 2) 프롬프트 구성: system(규칙 + 문맥) + human(사용자 질문)
     prompt = ChatPromptTemplate.from_messages([
         ("system", SYSTEM_PROMPT),
         ("human", "{question}"),
     ])
+    # 3) 구조화 출력: LLM 응답을 자유 텍스트가 아닌 CitedAnswerOutput(Pydantic) 객체로 받음
     structured_llm = get_llm().with_structured_output(CitedAnswerOutput)
-    chain = prompt | structured_llm
+    chain = prompt | structured_llm  # LCEL: 프롬프트 → LLM 순서로 연결
 
+    # 템플릿 변수({context}, {question})를 채워 체인 실행
     result: CitedAnswerOutput = chain.invoke({
         "context": _format_numbered_context(docs),
         "question": question,
     })
 
-    # 후처리 - LLM이 실제 인용했다고 밝힌 번호에 해당하는 문서 메타데이터만 매핑
+    # 4) 후처리 - LLM이 실제 인용했다고 밝힌 번호에 해당하는 문서 메타데이터만 매핑
     citations = []
     for num in result.cited_numbers:
+        # LLM이 존재하지 않는 번호를 반환할 수도 있으므로 범위 검증 (출처 환각 방지)
         if 1 <= num <= len(docs):
-            meta = docs[num - 1].metadata
+            meta = docs[num - 1].metadata  # 번호는 1부터, 리스트 인덱스는 0부터
             citations.append({
                 "ref_number": num,
                 "doc_id": meta.get("doc_id"),
@@ -75,5 +84,5 @@ def ask_policy_chatbot(
         "question": question,
         "answer": result.answer,
         "citations": citations,
-        "retrieved_count": len(docs),
+        "retrieved_count": len(docs),  # 검색된 청크 수 (인용 수와 다를 수 있음)
     }
