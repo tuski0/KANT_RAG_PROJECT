@@ -6,7 +6,7 @@ load_dotenv()
 class Settings:
     # LLM 모델 설정
     API_KEY: str = os.getenv("OPENAI_API_KEY", "")
-    EMBEDDING_MODEL: str = os.getenv("EMVEDDING_MODEL", "text-embedding-3-small")
+    EMBEDDING_MODEL: str = os.getenv("EMBEDDING_MODEL", "text-embedding-3-small")
     LLM_PROVIDER: str = os.getenv("LLM_PROVIDER","openai")
     LLM_MODEL: str = os.getenv("LLM_MODEL", "gpt-6-luna")
     REASONING_EFFORT: str = os.getenv("REASONING_EFFORT", "low")
@@ -15,11 +15,11 @@ class Settings:
     # PostgreSQL 접속 정보
     DATABASE_URL: str = os.getenv(
         "DATABASE_URL",
-        "postgresql+psycopy://postgres:postgres@localhost:5432/rag_db"
+        "postgresql+psycopg://postgres:postgres@localhost:5432/rag_db"
     )
 
     # 도메인별 컬렉션 분리
     CHATBOT_COLLECTION: str = os.getenv("CHATBOT_COLLECTION", "company_policies")
     RECOMMEND_COLLECTION: str = os.getenv("RECOMMEND_COLLECTION", "product_catalog")
 
-    settigns = Settings()
+settings = Settings()
