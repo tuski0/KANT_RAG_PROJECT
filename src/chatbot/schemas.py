@@ -24,7 +24,7 @@ class IndexDocumentRequest(BaseModel):
     chunk_overlap: int = Field(default=50, ge=0, le=500)
 
 class ChatbotAskRequest(BaseModel):
-    question: str = Field(default="재틱근무 코어타임은 몇 시부터 몇 시까지인가요")
+    question: str = Field(default="재택근무 코어타임은 몇 시부터 몇 시까지인가요")
     department: str | None = Field(default="인사팀", description="부서 필터(선택)")
     top_k: int = Field(default=4, ge=1, le=10)
     score_threshold: float = Field(default=0.35, ge=0.0, le=1.0)

@@ -8,9 +8,9 @@ from shared.core.vector_store import get_vector_store
 
 logger = get_logger(__name__)
 
-def retrirever_policy_chunks(
+def retrieve_policy_chunks(
     question: str,
-    departemnt: str | None = None,
+    department: str | None = None,
     top_k: int = 4,
     score_threshold: float = 0.35,
 ) -> list[Document]:
@@ -21,4 +21,10 @@ def retrirever_policy_chunks(
     if department:
         search_kwargs["filter"] = {"department": {"$eq": department}}
 
-    
+    retriever = vector_store.as_retriever(
+        search_type="similarity_score_threshold",
+        search_kwargs=search_kwargs,
+    )
+    docs = retriever.invoke(question)
+    logger.info("질의 검색 완료: question='%s', department='%s' -> %d건", question, department or "전체", len(docs))
+    return docs
