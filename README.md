@@ -48,38 +48,90 @@ VECTOR_STORE_BACKEND=memory uv run --locked uvicorn main:app --app-dir src
 
 ## 실행 증빙
 
-실제 HTTP 응답과 서버 로그에서 채점에 필요한 항목을 발췌했습니다. 검증에 사용한 OpenAI 프로젝트는 `gpt-5-mini` 접근 권한이 없어 챗봇 답변 생성, 개인화 추천, RAGAS 실행에는 `LLM_MODEL=gpt-6-luna`를 사용했습니다.
+빈 PGVector DB에서 서버를 시작한 뒤 Swagger UI(`/docs`)의 **Try it out → Execute**로 각 엔드포인트를 실행한 화면입니다. 각 캡처에는 요청 본문, cURL, 응답 코드, 응답 본문이 함께 보입니다. 검증에 사용한 OpenAI 프로젝트는 `gpt-5-mini` 접근 권한이 없어 챗봇 답변 생성, 개인화 추천, RAGAS 실행에는 `LLM_MODEL=gpt-6-luna`를 사용했습니다.
+
+### 서버 로그
+
+lifespan 초기화, 규정 문서 1차 적재 후 2차 스킵, 상품 100건 단위 배치 적재 로그입니다. `/docs` 접근과 외부 HTTP 요청 줄은 제외했습니다.
+
+![uvicorn 서버 로그](docs/evidence/swagger/00-server-log.png)
 
 ### 공통 인프라
 
-PGVector 초기화와 HTTP 422 응답을 실환경에서 확인했습니다. 메모리 백엔드에서도 로컬 테스트 3개가 통과했습니다.
+`{"top_k":0}`을 보내면 HTTP 422와 `APIResponse.fail` 형식의 필드별 오류가 반환됩니다.
 
-![PGVector와 memory 초기화, HTTP 422 표준 응답](docs/evidence/01-infrastructure.png)
+![POST /v1/chatbot/ask 422](docs/evidence/swagger/01-validation-422.png)
 
 ### 실습 1 · 사내 규정 챗봇
 
-가상 규정의 코어타임을 수정하자 변경 청크 1개가 적재됐고, 미변경 청크 1개는 스킵됐으며 기존 청크 1개는 제거됐습니다. 질의응답에는 수정된 시간만 나왔습니다. 규정에 근거가 없는 질문에는 검색 문맥이 있어도 빈 출처를 반환했습니다.
+**청킹 비교** — 작은 청크(100자) 2개, 큰 청크(500자) 1개
 
-![청킹 비교, 증분 적재와 기존 청크 제거, 인용 및 근거 부족 응답](docs/evidence/02-chatbot.png)
+![POST /v1/chatbot/chunks/preview](docs/evidence/swagger/02-chunks-preview.png)
+
+**증분 적재 1차** — `inserted_chunks: 1`
+
+![POST /v1/chatbot/documents/index 1차](docs/evidence/swagger/03-index-first.png)
+
+**증분 적재 2차** — 같은 문서를 다시 보내면 `skipped_chunks: 1`
+
+![POST /v1/chatbot/documents/index 2차](docs/evidence/swagger/04-index-second.png)
+
+**출처 포함 답변** — 답변의 `[1]`과 `citations`가 대응
+
+![POST /v1/chatbot/ask 인용 답변](docs/evidence/swagger/05-ask-cited.png)
+
+**근거 없는 질문** — 검색 문맥이 있어도 지정 문구와 `citations: []` 반환
+
+![POST /v1/chatbot/ask 근거 없음](docs/evidence/swagger/06-ask-no-evidence.png)
 
 ### 실습 2 · 하이브리드 상품 추천
 
-`TS4-US-AMZ`로 복합 모델군을 검색했습니다. `16ZD90SP-KR0193`은 예산 상한 1,500,000원에서 포함됐고, 상한을 1원 낮추면 제외됐습니다.
+**카탈로그 동기화 1차** — 1,000건 적재
 
-![상품 배치 적재, 전체 및 베이스 모델코드 검색, 카테고리·예산 필터, 개인화 추천](docs/evidence/03-recommend.png)
+![POST /v1/recommend/catalog/sync 1차](docs/evidence/swagger/07-catalog-sync-first.png)
+
+**카탈로그 동기화 2차** — 1,000건 스킵
+
+![POST /v1/recommend/catalog/sync 2차](docs/evidence/swagger/08-catalog-sync-second.png)
+
+**하이브리드 검색** — `16ZD90SP-KR0193`이 1위(`exact_model_match: true`)
+
+![POST /v1/recommend/search/hybrid](docs/evidence/swagger/09-hybrid-model-code.png)
+
+**개인화 추천** — 활동 로그 기반 키워드·시맨틱 질의 변환, 1줄 스펙, 추천 사유
+
+![POST /v1/recommend/personalized](docs/evidence/swagger/10-personalized.png)
 
 ### 실습 3 · RAGAS 평가 및 회귀 검증
 
-Golden QA 3건을 조회하고 `vector_only` 평가에서 `QA-003`의 `RETRIEVAL_FAILURE`를 확인했습니다. 회귀 검증에서 네 지표가 모두 향상됐고 `regression_passed`는 `true`였습니다.
+**Golden QA 조회** — `exact_keyword`, `single_hop`, `multi_hop` 3건
+
+![GET /v1/evaluations/dataset](docs/evidence/swagger/11-eval-dataset.png)
+
+**vector_only 평가** — `QA-003`에서 `RETRIEVAL_FAILURE`와 처방 확인
+
+![POST /v1/evaluations/run vector_only](docs/evidence/swagger/12-eval-run-vector-only.png)
+
+**회귀 검증** — 네 지표 모두 향상, `regression_passed: true`
 
 | 지표 | `vector_only` | `hybrid_rerank` | 개선 폭 |
 | --- | ---: | ---: | ---: |
-| Context Precision | 0.8333 | 1.0000 | +0.1667 |
+| Context Precision | 0.8611 | 1.0000 | +0.1389 |
 | Context Recall | 0.6667 | 1.0000 | +0.3333 |
-| Faithfulness | 0.8333 | 0.8778 | +0.0445 |
-| Answer Relevancy | 0.5508 | 0.5725 | +0.0217 |
+| Faithfulness | 0.7667 | 0.8778 | +0.1111 |
+| Answer Relevancy | 0.4690 | 0.6070 | +0.1380 |
 
-![Golden QA 조회, vector_only 실패 진단 및 회귀 검증 결과](docs/evidence/04-evaluation.png)
+![POST /v1/evaluations/regression](docs/evidence/swagger/13-eval-regression.png)
+
+RAGAS 점수는 LLM 채점이라 실행마다 조금씩 달라집니다.
+
+### 추가 시나리오 (HTTP 응답 발췌)
+
+Swagger 캡처 외에 추가로 검증한 시나리오입니다. 가상 규정의 코어타임을 수정하자 변경 청크 1개가 적재되고 미변경 청크 1개는 스킵됐으며 기존 청크 1개는 제거됐습니다. 상품 검색에서는 `TS4-US-AMZ`로 복합 모델군을 검색했고, `16ZD90SP-KR0193`은 예산 상한 1,500,000원에서 포함되고 상한을 1원 낮추면 제외됐습니다.
+
+![규정 개정 증분 갱신과 근거 부족 응답](docs/evidence/02-chatbot.png)
+
+![베이스 모델코드 검색과 카테고리·예산 경계값](docs/evidence/03-recommend.png)
 
 ## 로컬 테스트
 
