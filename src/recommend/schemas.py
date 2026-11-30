@@ -29,15 +29,24 @@ class UserActivityLog(BaseModel):
         description="최근 클릭하여 상세페이지를 조회한 상품명 목록"
     )
     preferred_category: str | None = Field(default="노트북", description="관심 카테고리 필터 (선택)")
-    max_budget: int | None = Field(default=1800000, description="고객선호 최대 예산 (원)")
+    max_budget: int | None = Field(default=1800000, ge=0, description="고객선호 최대 예산 (원)")
 
 class HybridSearchRequest(BaseModel):
     query: str = Field(default="16ZD90SP-KR0193 코어 울트라7 64GB 노트북", description="검색 질의")
     category: str | None = Field(default="노트북", description="카테고리 필터 (선택)")
+    max_budget: int | None = Field(default=None, ge=0, description="상품 가격 상한 (원, 포함)")
     bm25_weight: float = Field(default=0.6, ge=0.0, le=1.0, description="BM25 가중치")
     vector_weight: float = Field(default=0.4, ge=0.0, le=1.0, description="Vector 가중치")
     rrf_k: int = Field(default=60, ge=1, le=100, description="RRF 완충 상수 k")
     top_k: int = Field(default=5, ge=1, le=10)
+
+class PersonalizedRecommendRequest(BaseModel):
+    user_request: str = Field(
+        default="외부 미팅과 출장이 잦아요. 들고 다니면서 도커와 로컬 LLM을 실행할 노트북을 추천해 주세요.",
+        min_length=1,
+    )
+    activity_log: UserActivityLog = Field(default_factory=UserActivityLog)
+    top_k: int = Field(default=3, ge=1, le=5)
 
 class RewrittenQueryOutput(BaseModel):
     """LLM 모델 이원화 Query 변환 스키마"""
@@ -54,5 +63,3 @@ class RerankedItem(BaseModel):
 class RerankOutput(BaseModel):
     """LLM 모델 Re-ranking 및 맥락 압축 출력 스키마"""
     selected_items: list[RerankedItem] = Field(description="적합도 순으로 재정렬된 최종 추천 상품 목록")
-
-    

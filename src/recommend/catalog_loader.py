@@ -6,29 +6,14 @@ from langchain_core.documents import Document
 from shared.core.config import settings
 from shared.core.exceptions import NotFoundException
 from shared.core.logger import get_logger
-from shared.core.vector_store import get_raw_db_connection, get_vector_store
+from shared.core.vector_store import get_collection_documents, get_vector_store, lock_collection_update
 from recommend.schemas import KoreanProductMetadata
 
 logger = get_logger(__name__)
 
 def _fetch_existing_product_ids() -> set[str]:
-    """PGVector 컬렉션에 이미 저장된 상품 ID 집합 조회"""
-    query = """
-        SELECT e.cmetadata->>'product_id'
-        FROM langchain_pg_embedding e
-        JOIN langchain_pg_collection c ON e.collection_id = c.uuid
-        WHERE c.name = %s
-    """
-    existing: set[str] = set()
-    try:
-        with get_raw_db_connection() as conn:
-            with conn.cursor() as cur:
-                cur.execute(query, (settings.RECOMMEND_COLLECTION,))
-                existing = {row[0] for row in cur.fetchall() if row[0]}
-    except Exception as exc:
-        logger.debug("기존 상품 ID 조회 스킵: %s", exc)
-
-    return existing
+    documents = get_collection_documents(settings.RECOMMEND_COLLECTION, include_text=False)
+    return {document.metadata["product_id"] for document in documents}
 
 def _item_to_document(item: dict) -> Document:
     """korean_products.json의 단일 객체를 LangChain Document로 변환"""
@@ -53,23 +38,22 @@ def sync_korean_products(
     file_path: str = "data/korean_products.json",
     batch_size: int = 100,
 ) -> dict:
-    """1000건의 상품 JSON을 읽어 배치 단위로 PGVector에 증분 적재"""
+    """상품 JSON을 읽어 배치 단위로 벡터 스토어에 증분 적재한다."""
     path = Path(file_path)
     if not path.exists():
-        raise NotFoundException(f"상품 데이터센 파일을 찾을 수 없음: {file_path}")
+        raise NotFoundException(f"상품 데이터셋 파일을 찾을 수 없음: {file_path}")
 
     raw_items: list[dict] = json.loads(path.read_text(encoding="utf-8"))
-    existing_ids = _fetch_existing_product_ids()
+    collection = settings.RECOMMEND_COLLECTION
+    with lock_collection_update(collection, "catalog"):
+        existing_ids = _fetch_existing_product_ids()
+        new_docs = []
+        for item in raw_items:
+            if item["product_id"] not in existing_ids:
+                new_docs.append(_item_to_document(item))
+                existing_ids.add(item["product_id"])
 
-    new_docs = [
-        _item_to_document(item)
-        for item in raw_items
-        if item["product_id"] not in existing_ids
-    ]
-    skipped_count = len(raw_items) - len(new_docs)
-
-    if new_docs:
-        store = get_vector_store(settings.RECOMMEND_COLLECTION)
+        store = get_vector_store(collection)
         for start in range(0, len(new_docs), batch_size):
             batch = new_docs[start : start + batch_size]
             batch_ids = [d.metadata["product_id"] for d in batch]
@@ -79,6 +63,8 @@ def sync_korean_products(
                 start + len(batch),
                 len(new_docs)
             )
+
+    skipped_count = len(raw_items) - len(new_docs)
 
     return {
         "file_path": file_path,

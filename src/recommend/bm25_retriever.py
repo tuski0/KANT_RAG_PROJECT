@@ -1,51 +1,48 @@
-# PGVector에 저장된 1000개의 상품 코퍼스를 로드하여 모델코드 및 스펙 토큰 매칭에 최적화된 rank_bm25 검색기 구현
-
-
 import re
+
 from langchain_core.documents import Document
 from rank_bm25 import BM25Okapi
-from shared.core.config import settings
-from shared.core.logger import get_logger
-from shared.core.vector_store import get_raw_db_connection
 
-logger = get_logger(__name__)
+from shared.core.config import settings
+from shared.core.vector_store import MetadataFilters, get_collection_documents
+
+
+CATALOG_TOKEN = re.compile(r"[\w\-/]+")
+CATALOG_MODEL_CODE = re.compile(r"(?P<base>.+)-kr\d+")
+HYPHENS = str.maketrans("‐‑‒–−", "-----")
+
+
+def full_model_codes(text: str) -> set[str]:
+    tokens = CATALOG_TOKEN.findall(text.lower().translate(HYPHENS))
+    return {token for token in tokens if CATALOG_MODEL_CODE.fullmatch(token)}
+
 
 def tokenize_korean_catalog(text: str) -> list[str]:
-    """한글 어절, 영문 브랜드, 하이픈/슬래시 모델코드를 보존하여 토큰화"""
-    cleaned = re.sub(r"[^\w\s\-/]", " ", text.lower())
+    """복합 코드 전체, 접미사를 뗀 모델명, 개별 하이픈 구간을 보존한다."""
     tokens: list[str] = []
-    for raw_token in cleaned.split():
-        if len(raw_token) > 1:
-            tokens.append(raw_token)
-            # 하이픈 결합 모델코드는 베이스 모델명으로도 매칭되도록 보조 토큰 추가
-            if "-" in raw_token:
-                tokens.extend(part for part in raw_token.split("-") if len(part) > 1)
+    for raw in CATALOG_TOKEN.findall(text.lower().translate(HYPHENS)):
+        if len(raw) < 2:
+            continue
+        parts = [raw, *(part for part in raw.split("-") if len(part) > 1)]
+        code = CATALOG_MODEL_CODE.fullmatch(raw)
+        if code:
+            parts.append(code["base"])
+        tokens.extend(dict.fromkeys(parts))
     return tokens
 
-def fetch_filtered_catalog_docs(
-    category: str | None = None,
-    max_budget: int | None = None,
-) -> list[Document]:
-    """PGVector에서 카테고리 및 에산 조건을 만족하는 상품 문서들을 로드"""
-    query = """
-        SELECT e.document, e.cmetadata
-        FROM langchain_pg_embedding e
-        JOIN langchain_pg_collection c ON e.collection_id = c.uuid
-        WHERE c.name = %s    
-    """
 
-    docs: list[Document] = []
-    with get_raw_db_connection() as conn:
-        with conn.cursor() as cur:
-            cur.execute(query, (settings.RECOMMEND_COLLECTION,))
-            for content, meta in cur.fetchall():
-                metadata = meta or {}
-                if category and metadata.get("category") != category:
-                    continue
-                if max_budget is not None and metadata.get("price", 0) > max_budget:
-                    continue
-                docs.append(Document(page_content=content, metadata=metadata))
-    return docs
+def catalog_filters(category: str | None, max_budget: int | None) -> MetadataFilters:
+    filters: MetadataFilters = {}
+    if category:
+        filters["category"] = {"$eq": category}
+    if max_budget is not None:
+        filters["price"] = {"$lte": max_budget}
+    return filters
+
+
+def fetch_filtered_catalog_docs(category: str | None = None, max_budget: int | None = None) -> list[Document]:
+    return get_collection_documents(settings.RECOMMEND_COLLECTION, catalog_filters(category, max_budget))
+
 
 def search_bm25_catalog(
     query: str,
@@ -53,16 +50,20 @@ def search_bm25_catalog(
     category: str | None = None,
     max_budget: int | None = None,
 ) -> list[tuple[Document, float]]:
-    """rank_bm25를 이용해 모델코드,스펙 키워드 매칭 상위 상품 검색"""
-    docs = fetch_filtered_catalog_docs(category=category, max_budget=max_budget)
-    if not docs:
+    docs = fetch_filtered_catalog_docs(category, max_budget)
+    query_tokens = tokenize_korean_catalog(query)
+    if not docs or not query_tokens:
         return []
 
-    tokenized_corpus = [tokenize_korean_catalog(doc.page_content) for doc in docs]
-    bm25 = BM25Okapi(tokenized_corpus)
-
-    query_tokens = tokenize_korean_catalog(query)
+    corpus = [tokenize_korean_catalog(doc.page_content) for doc in docs]
+    bm25 = BM25Okapi(corpus)
+    terms = set(query_tokens)
     scores = bm25.get_scores(query_tokens)
-
-    ranked = sorted(zip(docs, scores), key=lambda x: x[1], reverse=True)
-    return [(doc, float(score)) for doc,score in ranked[:top_k]]
+    exact_codes = full_model_codes(query)
+    matches = [
+        (doc, float(score))
+        for doc, score, frequencies in zip(docs, scores, bm25.doc_freqs, strict=True)
+        if terms.intersection(frequencies)
+    ]
+    matches.sort(key=lambda hit: (hit[0].metadata["model_code"].lower() in exact_codes, hit[1]), reverse=True)
+    return matches[:top_k]
