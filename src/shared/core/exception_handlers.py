@@ -38,7 +38,7 @@ def register_exception_handlers(app: FastAPI) -> None:
             message="요청 입력값 검증에 실패했습니다.",
             errors=errors_map,
         )
-        return JSONResponse(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, content=response_dto.model_dump(mode="json"))
+        return JSONResponse(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, content=response_dto.model_dump(mode="json"))
 
     # 3) 위에서 처리되지 않은 모든 예외 (최후의 안전망)
     @app.exception_handler(Exception)

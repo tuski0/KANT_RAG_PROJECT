@@ -2117,7 +2117,7 @@ wheels = [
 [[package]]
 name = "rag-prac"
 version = "0.1.0"
-source = { editable = "." }
+source = { virtual = "." }
 dependencies = [
     { name = "datasets" },
     { name = "fastapi" },

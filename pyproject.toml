@@ -1,7 +1,7 @@
 [project]
 name = "rag-prac"
 version = "0.1.0"
-description = "Add your description here"
+description = "사내 규정 챗봇, 상품 추천 및 RAGAS 평가 API"
 readme = "README.md"
 authors = [
     { name = "tuski0", email = "tuski0@naver.com" }
@@ -25,9 +25,5 @@ dependencies = [
     "uvicorn>=0.55.0",
 ]
 
-[project.scripts]
-rag-prac = "rag_prac:main"
-
-[build-system]
-requires = ["uv_build>=0.12.5,<0.13.0"]
-build-backend = "uv_build"
+[tool.uv]
+package = false
