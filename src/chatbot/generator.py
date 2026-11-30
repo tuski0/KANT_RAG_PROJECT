@@ -1,14 +1,16 @@
 # 검색된 문맥에 번호 부여
 # get_llm()의 with_structured_output을 통해 인라인 인용 및 검증된 출처 목록 생성
 
+import re
+
 from langchain_core.documents import Document
 from langchain_core.prompts import ChatPromptTemplate
-from shared.core.logger import get_logger
 from shared.core.vector_store import get_llm
 from chatbot.retriever import retrieve_policy_chunks
 from chatbot.schemas import CitedAnswerOutput
 
-logger = get_logger(__name__)
+NO_EVIDENCE_ANSWER = "제공된 사내 규정에서 관련 내용을 찾을 수 없습니다."
+INLINE_CITATION = re.compile(r"\[(\d+)\]")
 
 # 시스템 프롬프트: 문맥 밖 내용으로 답하지 않도록(환각 방지) 근거 기반 답변 + 인용 규칙을 강제
 # {context} 자리에 _format_numbered_context()로 만든 번호 붙은 문맥이 들어감
@@ -17,7 +19,7 @@ SYSTEM_PROMPT = """당신은 사내 규정을 안내하는 AI 어시스턴트입
 
 [작성 규칙]
 1. 문맥에 근거가 전혀 없다면 추측하지 말고 answer에 "제공된 사내 규정에서 관련 내용을 찾을 수 없습니다."라고 작성하고 cited_numbers는 빈 리스트([])로 반환하세요.
-2. 답변 문장 끝에는 반드시 근거가 된 문맥 번호(예: [1], [2])를 표기하세요.
+2. 답변 문장 끝에는 반드시 근거가 된 문맥 번호를 [1][2]처럼 각각 대괄호로 표기하세요.
 3. 실제 인용한 문맥 번호만 cited_numbers에 정수로 포함하세요
 
 [참고 규정 문맥]
@@ -43,14 +45,15 @@ def ask_policy_chatbot(
     """검색 -> 문맥 주입 -> LLM 모델 구조화 생성 -> 출처 후처리를 수행"""
     # 1) 검색: 부서 필터 + 유사도 임계치를 통과한 청크만 가져옴
     docs = retrieve_policy_chunks(question, department, top_k, score_threshold)
+    no_evidence = {
+        "question": question,
+        "answer": NO_EVIDENCE_ANSWER,
+        "citations": [],
+        "retrieved_count": len(docs),
+    }
     # 검색 결과가 없으면 LLM을 호출하지 않고 바로 반환 (불필요한 비용·환각 방지)
     if not docs:
-        return {
-            "question": question,
-            "answer": "제공된 사내 규정에서 관련 내용을 찾을 수 없습니다.",
-            "citations": [],
-            "retrieved_count": 0,
-        }
+        return no_evidence
 
     # 2) 프롬프트 구성: system(규칙 + 문맥) + human(사용자 질문)
     prompt = ChatPromptTemplate.from_messages([
@@ -67,18 +70,24 @@ def ask_policy_chatbot(
         "question": question,
     })
 
-    # 4) 후처리 - LLM이 실제 인용했다고 밝힌 번호에 해당하는 문서 메타데이터만 매핑
+    # 본문의 인용과 구조화 출력이 일치하며 실제 문맥을 가리키는지 확인한다.
+    cited_numbers = list(dict.fromkeys(int(value) for value in INLINE_CITATION.findall(result.answer)))
+    if (
+        not cited_numbers
+        or set(cited_numbers) != set(result.cited_numbers)
+        or any(not 1 <= number <= len(docs) for number in cited_numbers)
+    ):
+        return no_evidence
+
     citations = []
-    for num in result.cited_numbers:
-        # LLM이 존재하지 않는 번호를 반환할 수도 있으므로 범위 검증 (출처 환각 방지)
-        if 1 <= num <= len(docs):
-            meta = docs[num - 1].metadata  # 번호는 1부터, 리스트 인덱스는 0부터
-            citations.append({
-                "ref_number": num,
-                "doc_id": meta.get("doc_id"),
-                "department": meta.get("department"),
-                "page": meta.get("page"),
-            })
+    for num in cited_numbers:
+        meta = docs[num - 1].metadata
+        citations.append({
+            "ref_number": num,
+            "doc_id": meta.get("doc_id"),
+            "department": meta.get("department"),
+            "page": meta.get("page"),
+        })
 
     return {
         "question": question,

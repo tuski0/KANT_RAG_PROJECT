@@ -1,6 +1,6 @@
 # 규정 메타데이터 스키마, REST API 요청 DTO, LLM의 구조화된 출력 스키마 정의
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, ValidationInfo, field_validator
 
 class PolicyMetadata(BaseModel):
     """PGVector JSONB 컬럼에 저장할 사내 규정 표준 메타데이터 스키마"""
@@ -24,6 +24,13 @@ class ChunkPreviewRequest(BaseModel):
     large_chunk_size: int = Field(default=500, ge=100, le=2000)  # 큰 청크 전략의 크기(글자 수)
     chunk_overlap: int = Field(default=50, ge=0, le=500)         # 인접 청크 간 겹치는 글자 수
 
+    @field_validator("chunk_overlap")
+    @classmethod
+    def validate_preview_overlap(cls, overlap: int, info: ValidationInfo) -> int:
+        if overlap > info.data.get("large_chunk_size", 500):
+            raise ValueError("겹치는 글자 수는 큰 청크 크기 이하여야 합니다.")
+        return overlap
+
 class IndexDocumentRequest(BaseModel):
     """POST /v1/chatbot/documents/index 요청 바디 - 문서 증분 인덱싱"""
     file_path: str = Field(default="data/hr_policy.txt", description="인덱싱할 문서 경로")
@@ -31,6 +38,13 @@ class IndexDocumentRequest(BaseModel):
     department: str = Field(default="인사팀", description="소관 부서명")
     chunk_size: int = Field(default=500, ge=100, le=2000)
     chunk_overlap: int = Field(default=50, ge=0, le=500)
+
+    @field_validator("chunk_overlap")
+    @classmethod
+    def validate_index_overlap(cls, overlap: int, info: ValidationInfo) -> int:
+        if overlap > info.data.get("chunk_size", 500):
+            raise ValueError("겹치는 글자 수는 청크 크기 이하여야 합니다.")
+        return overlap
 
 class ChatbotAskRequest(BaseModel):
     """POST /v1/chatbot/ask 요청 바디 - 규정 질의응답"""
