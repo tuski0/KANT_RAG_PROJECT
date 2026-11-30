@@ -14,7 +14,7 @@ class Settings:
     API_KEY: str = os.getenv("OPENAI_API_KEY", "")  # 비밀키는 코드에 하드코딩하지 말고 .env로 관리
     EMBEDDING_MODEL: str = os.getenv("EMBEDDING_MODEL", "text-embedding-3-small")  # 청크/질문 벡터화 모델
     LLM_PROVIDER: str = os.getenv("LLM_PROVIDER","openai")  # init_chat_model의 model_provider 값
-    LLM_MODEL: str = os.getenv("LLM_MODEL", "gpt-6-luna")   # 답변 생성용 채팅 모델
+    LLM_MODEL: str = os.getenv("LLM_MODEL", "gpt-5-mini")   # 답변 생성용 채팅 모델
     REASONING_EFFORT: str = os.getenv("REASONING_EFFORT", "low")  # 추론 모델의 사고량 (low/medium/high)
 
 
@@ -25,6 +25,7 @@ class Settings:
         "DATABASE_URL",
         "postgresql+psycopg://postgres:postgres@localhost:5432/rag_db"
     )
+    VECTOR_STORE_BACKEND: str = os.getenv("VECTOR_STORE_BACKEND", "pgvector").strip().lower()
 
     # 도메인별 컬렉션 분리 (같은 테이블 안에서 컬렉션 이름으로 데이터를 구분)
     CHATBOT_COLLECTION: str = os.getenv("CHATBOT_COLLECTION", "company_policies")   # 실습 1: 사내 규정
