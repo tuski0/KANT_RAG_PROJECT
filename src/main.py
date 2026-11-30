@@ -5,6 +5,7 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from fastapi import FastAPI
 from chatbot.router import router as chatbot_router
+from evaluation.router import router as evaluation_router
 from recommend.router import router as recommend_router
 from shared.core.config import settings
 from shared.core.exception_handlers import register_exception_handlers
@@ -61,3 +62,4 @@ register_exception_handlers(app)
 
 app.include_router(chatbot_router)
 app.include_router(recommend_router)
+app.include_router(evaluation_router)
